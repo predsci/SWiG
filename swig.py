@@ -38,27 +38,20 @@ import bin.psi_io as ps
 # limitations under the License.
 ########################################################################
 
-# Global storage for timings
+# Timing stuff.
 t = defaultdict(float)
 c = defaultdict(int)
 timer_vec = {}
-
 def begin_timer(name):
     timer_vec[name] = time.perf_counter()
-
 def end_timer(name):
     t[name] += time.perf_counter() - timer_vec.pop(name)
     c[name] += 1
-
 def report_timings(total_name="wall",directory="."):
     total = t.get(total_name, sum(t.values()))
     named = sum(sec for name, sec in t.items() if name != total_name)
     other = total - named
-
-    lines = [
-        f"{'Name':<30} {'Calls':>6} {'Time':>10} {'%':>7}",
-        "-" * 56,
-    ]
+    lines = [f"{'Name':<30} {'Calls':>6} {'Time':>10} {'%':>7}","-" * 56,]
     items = [(name, sec) for name, sec in t.items() if name != total_name]
     items.append(("Other", other))
     for name, sec in sorted(items, key=lambda x: -x[1]):
@@ -67,9 +60,9 @@ def report_timings(total_name="wall",directory="."):
         lines.append(f"{name:<30} {str(calls):>6} {sec:>10.3f} {pct:>6.1f}%")
     lines.append("-" * 56)
     lines.append(f"{'TOTAL':<30} {'':>6} {total:>10.3f} {'100.0%':>7}")
-
-    with open(f"{directory}/timing.out", "w") as f:
+    with open(f"{directory}/swig_timing.out", "w") as f:
         f.write("\n".join(lines) + "\n")
+
 
 def argParsing():
   parser = argparse.ArgumentParser(description='Generate solar wind quantities using PFSS+CS magnetic fields combined with emperical solar wind models.')
@@ -152,7 +145,21 @@ def argParsing():
     dest='clearPF',
     action='store_true',
     default=False,
-    required=False)    
+    required=False)
+
+  parser.add_argument('-trace_res_pfss_fac',
+    help='Increase resolution in theta and phi for tracing the PFSS by this factor, default is 2.0.',
+    dest='trace_res_pfss_fac',
+    type=float,
+    default=2.0,
+    required=False)
+
+  parser.add_argument('-trace_interp_method',
+    help='Set interpolation method:  1: Linear, 2: Cubic    (default 2)',
+    dest='trace_interp_method',
+    type=int,
+    default=2,
+    required=False)
 
   return parser.parse_args()
 
@@ -197,31 +204,31 @@ def process_map(args, input_map: str, rundir: Path):
   swigdir = Path(sys.path[0])
 
   # Run PF model.
-  begin_timer("PFSS+CS (POT3D)")
+  begin_timer("Potential Field Model")
   print('=> Running PFSS+CS model with POT3D:')
   Command=f"{swigdir / 'bin' / 'cor_pfss_cs_pot3d.py'} {input_map} -np {args.np} -rss {args.rss} -r1 {args.r1}"
   run_command(Command)
-  end_timer("PFSS+CS (POT3D)")
+  end_timer("Potential Field Model")
   
   # Extract Br at tracing height:
   br_rtrace,x,y = ps.np_interpolate_slice_from_hdf(rundir / "pfss" / "br_pfss.h5",args.r0_trace,None,None,)
   ps.wrhdf_2d('br_rtrace.h5', x, y, br_rtrace)
   if args.plot_results:
-    begin_timer("Plotting (plot2d)")
+    begin_timer("Plotting")
     run_command(f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp -cmin -25 -cmax 25 -ll -finegrid -unit_label Gauss br_rtrace.h5 -o br_rtrace.png -title 'Br at r={args.r0_trace}'")
-    end_timer("Plotting (plot2d)")
+    end_timer("Plotting")
   
   # Analyze and compute required quantities from model.
   print('=> Running magnetic tracing analysis:')
 
-  begin_timer("Trace Analaysis (MapFL)")  
-  Command=f"{swigdir / 'bin' / 'mag_trace_analysis.py'} -r0_trace {args.r0_trace} ."
+  begin_timer("Magnetic Trace Analysis")  
+  Command=f"{swigdir / 'bin' / 'mag_trace_analysis.py'} -r0_trace {args.r0_trace} -trace_res_pfss_fac {args.trace_res_pfss_fac} -trace_interp_method {args.trace_interp_method} ."
   run_command(Command)
-  end_timer("Trace Analaysis (MapFL)")  
+  end_timer("Magnetic Trace Analysis")  
   if args.plot_results:
-    begin_timer("Plotting (plot2d)")  
+    begin_timer("Plotting")  
     run_command(f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp -cmin -0.002 -cmax 0.002 -ll -finegrid -unit_label Gauss br_r1.h5 -o br_r1.png -cmap psi_blue_red -title 'Br at r={args.r1}'")
-    end_timer("Plotting (plot2d)")    
+    end_timer("Plotting")    
 
   # Calcualate solar wind(s):
   models = args.sw_model.split(',')
@@ -234,11 +241,11 @@ def process_map(args, input_map: str, rundir: Path):
     sw_model_params = filter_sw_model_params(args.sw_model_params, model_type)
 
     # Generate solar wind model.
-    begin_timer("Solar Wind (eswim.py)")    
+    begin_timer("Emperical Solar Wind")    
     print(f'=> Calculating emperical solar wind for model {model_type} ...')
     Command=f"{swigdir / 'bin' / 'eswim.py'} -dchb dchb_at_r1.h5 -expfac expfac_rss_at_r1.h5 -model {model_type} {sw_model_params}"
     run_command(Command)
-    end_timer("Solar Wind (eswim.py)")     
+    end_timer("Emperical Solar Wind")     
 
     # Collect results and plot everything if selected.
     print('=> Collecting results...')
@@ -313,9 +320,9 @@ def plot_results(args, swigdir):
 
     for name, label, cmin, cmax, grid, cmap in plots:
       cmd = (f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp {'-unit_label ' + label if label else ''} -cmin {cmin} -cmax {cmax} -ll -{grid} {name}{idxstr}.h5 {'-cmap ' + cmap if cmap else ''} -o {name}{idxstr}.png")
-      begin_timer("Plotting (plot2d)")  
+      begin_timer("Plotting")  
       ierr = os.system(cmd)
-      end_timer("Plotting (plot2d)")  
+      end_timer("Plotting")  
       check_error_code(ierr, f"Failed to plot {name}{idxstr}.h5")
 
 
@@ -459,5 +466,9 @@ if __name__ == '__main__':
 # ### Version 2.3.0, 12.22.2026, modified by RC:
 #       - Fixed bug with rundir.
 #       - Added timers.  Timing output to timing.out file.
+#
+# ### Version 2.4.0, 12.23.2026, modified by RC:
+#       - Added tracing resolution and method flags.
+#       - Updated timers.
 #
 ########################################################################

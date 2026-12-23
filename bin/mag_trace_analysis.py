@@ -5,6 +5,8 @@ import subprocess
 import numpy as np
 import argparse
 from scipy.interpolate import RegularGridInterpolator
+import time
+from collections import defaultdict
 #
 import psi_io as ps
 
@@ -37,6 +39,32 @@ import psi_io as ps
 # limitations under the License.
 ########################################################################
 
+# Timing stuff.
+t = defaultdict(float)
+c = defaultdict(int)
+timer_vec = {}
+def begin_timer(name):
+    timer_vec[name] = time.perf_counter()
+def end_timer(name):
+    t[name] += time.perf_counter() - timer_vec.pop(name)
+    c[name] += 1
+def report_timings(total_name="wall",directory="."):
+    total = t.get(total_name, sum(t.values()))
+    named = sum(sec for name, sec in t.items() if name != total_name)
+    other = total - named
+    lines = [f"{'Name':<30} {'Calls':>6} {'Time':>10} {'%':>7}","-" * 56,]
+    items = [(name, sec) for name, sec in t.items() if name != total_name]
+    items.append(("Other", other))
+    for name, sec in sorted(items, key=lambda x: -x[1]):
+        pct = sec / total * 100 if total else 0
+        calls = c.get(name, "")
+        lines.append(f"{name:<30} {str(calls):>6} {sec:>10.3f} {pct:>6.1f}%")
+    lines.append("-" * 56)
+    lines.append(f"{'TOTAL':<30} {'':>6} {total:>10.3f} {'100.0%':>7}")
+    with open(f"{directory}/mag_trace_analysis_timing.out", "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def argParsing():
   parser = argparse.ArgumentParser(description='Get magnetic field tracing analysis quantities given a PFSS and CS coronal solution.')
 
@@ -49,6 +77,20 @@ def argParsing():
     dest='r0_trace',
     type=float,
     default=1.0,
+    required=False)
+
+  parser.add_argument('-trace_res_pfss_fac',
+    help='Increase resolution in theta and phi for tracing the PFSS by this factor, default is 2.0.',
+    dest='trace_res_pfss_fac',
+    type=float,
+    default=2.0,
+    required=False)
+
+  parser.add_argument('-trace_interp_method',
+    help='Set interpolation method:  1: Linear, 2: Cubic    (default 2)',
+    dest='trace_interp_method',
+    type=int,
+    default=2,
     required=False)
 
   return parser.parse_args()
@@ -129,18 +171,29 @@ def run(args):
   sed('domain_r_min',str(args.r0_trace),'mapfl.in')
   
   # Set the tracing resolution:
-  sed('ntss',str((ntss - 1) * 2 + 1),'mapfl.in')
-  sed('npss',str((npss - 1) * 2 + 1),'mapfl.in')
+  sed('ntss',str((ntss // 2 * 2) * args.trace_res_pfss_fac + (ntss % 2)),'mapfl.in')
+  sed('npss',str((npss // 2 * 2) * args.trace_res_pfss_fac + (npss % 2)),'mapfl.in')
 
+  # Set the tracing interp method:
+  if (args.trace_interp_method == 1):
+    sed('cubic',".false.",'mapfl.in')
+  elif (args.trace_interp_method == 2):
+    sed('cubic',".true.",'mapfl.in')
+  else:
+    print("Invalid interp method!  Setting to 2...")
+    sed('cubic',".true.",'mapfl.in')
+  
+  # Run trace:
+  begin_timer("MapFL (PFSS)")
   Command=mapfl +' 1>mapfl.log 2>mapfl.err'
   print('   Command: '+Command)
   ierr = subprocess.run(["bash","-c",Command])
   check_error_code(ierr.returncode,'Failed : '+Command)
   line_to_check='A field line did not reach'
   check_file_for_line(line_to_check,'mapfl.log','Failed : A field line did not reach R0 or R1.')
-
   print("    ...done!")
   os.chdir("..")
+  end_timer("MapFL (PFSS)")
 
   # 2) Trace CS backwards from r1 to rss:
   #  - theta coords -> r1_rss_t.h5
@@ -151,17 +204,30 @@ def run(args):
   os.chdir("cs")
   ierr = os.system('cp '+cs_file+' mapfl.in')
   check_error_code(ierr,'Failed on copy of '+cs_file+' to mapfl.in')
+
+  # Set the tracing resolution:
   sed('ntss', str(ntss), 'mapfl.in')
   sed('npss', str(npss), 'mapfl.in')
+
+  # Set the tracing interp method:
+  if (args.trace_interp_method == 1):
+    sed('cubic',".false.",'mapfl.in')
+  elif (args.trace_interp_method == 2):
+    sed('cubic',".true.",'mapfl.in')
+  else:
+    print("Invalid interp method!  Setting to 2...")
+    sed('cubic',".true.",'mapfl.in')
+
+  begin_timer("MapFL (SCS)")
   Command=mapfl +' 1>mapfl.log 2>mapfl.err'
   print('   Command: '+Command)
   ierr = subprocess.run(["bash","-c",Command])
   check_error_code(ierr.returncode,'Failed : '+Command)
   line_to_check='A field line did not reach'
   check_file_for_line(line_to_check,'mapfl.log','Failed : A field line did not reach R0 or R1.')
-
   print("    ...done!")
   os.chdir("..")
+  end_timer("MapFL (SCS)")
 
   print("=> Reading in trace results for processing...")
   # Read in all required tracing results:
@@ -172,31 +238,39 @@ def run(args):
   t_expfac_rss_r0, p_expfac_rss_r0, expfac_rss_r0 = ps.rdhdf_2d('pfss/expfac_rss_r0.h5')
 
   print("=> Projecting expansion factor at RSS out to R1...")
+  begin_timer("Projection/Interp")
   # Get expansion factor at r1 through interpolation:
   expfac_r1_r0 = slice_tp(t_expfac_rss_r0, p_expfac_rss_r0, expfac_rss_r0, r1_rss_t, r1_rss_p)
+  end_timer("Projection/Interp")
   ps.wrhdf_2d('expfac_rss_at_r1.h5', p_r1_rss, t_r1_rss, np.transpose(expfac_r1_r0))
   print("   ...wrote file: expfac_rss_at_r1.h5")
 
   print("=> Calculating the distance to open field boundaries (DCHB)... ")
   print("   (automatically projecting DCHB at R0 to RSS)")
   # Get DCHB at rss:
+  begin_timer("DCHB")
   ierr = os.system(bindir+'/ch_distance.py -t pfss/rss_r0_t.h5 -p pfss/rss_r0_p.h5 -force_ch -chfile pfss/ofm_r0.h5 -dfile pfss/dchb_rss.h5')
   check_error_code(ierr,'Failed on : '+bindir+'/ch_distance.py -t pfss/rss_r0_t.h5 -p pfss/rss_r0_p.h5 -force_ch -chfile pfss/ofm_r0.h5 -dfile pfss/dchb_rss.h5')
+  end_timer("DCHB")
   t_dchb_rss,      p_dchb_rss,      dchb_rss     = ps.rdhdf_2d('pfss/dchb_rss.h5')
 
   print("=> Projecting DCHB at RSS out to R1...")
   # Get DCHB at r1 through interpolation:  
+  begin_timer("Projection/Interp")
   dchb_r1 = slice_tp(t_dchb_rss, p_dchb_rss, dchb_rss, r1_rss_t, r1_rss_p) 
+  end_timer("Projection/Interp")
   ps.wrhdf_2d('dchb_at_r1.h5', p_r1_rss, t_r1_rss, np.transpose(dchb_r1))
   print("   ...wrote file: dchb_at_r1.h5")
 
   print("=> Using RSS->R1 tracings to assign polarity to CS Br at R1...")
   # Make 2D mesh grids of tracing coordinates from r1 to rss:
   mesh_r1_trace_t, mesh_r1_trace_p = np.meshgrid(t_r1_rss,p_r1_rss)
+  begin_timer("Projection/Interp")
   # Interpolate br_cs_r1 to tracing mesh:
   br_r1_unsigned = slice_tp(t_br_r1_cs, p_br_r1_cs, br_r1_cs, mesh_r1_trace_t, mesh_r1_trace_p) 
   # Get br_rss mapped to r1:
   br_rss_mapped_to_r1 = slice_tp(t_br_rss_pm_cs, p_br_rss_pm_cs, br_rss_pm_cs, r1_rss_t, r1_rss_p)
+  end_timer("Projection/Interp")
   # Use the sign of the mapped br_rss to set the sign of the br_r1:
   polarity_ss_mapped_to_r1 = np.sign(br_rss_mapped_to_r1)
   br_r1 = br_r1_unsigned*polarity_ss_mapped_to_r1
@@ -249,8 +323,11 @@ def check_file_for_line(line_to_check,file,message):
   check_error_code(ierr,message)
 
 def main():
+  begin_timer("wall")
   args = argParsing()
   run(args)
+  end_timer("wall")
+  report_timings(total_name="wall",directory=".")
 
 if __name__ == '__main__':
   main()
@@ -268,5 +345,9 @@ if __name__ == '__main__':
 # ### Version 2.1.0, 11/05/2025, modified by MS:
 #       - MAPFL resolution is now autoset based on the POT3D run size.
 #       - Changed sed command so it can also work on macOS.
+#
+# ### Version 2.2.0, 12.23.2026, modified by RC:
+#       - Added tracing resolution and method flags.
+#       - Added timers.
 #
 ########################################################################
