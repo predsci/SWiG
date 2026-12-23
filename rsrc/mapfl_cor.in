@@ -6,7 +6,7 @@
   bfile%t='bt002.h5'
   bfile%p='bp002.h5'
 !
-  r1 = 0
+  r1=0
 !
 ! ****** Use cubic interpolation for B [.true.|.false.]:
 !
@@ -23,6 +23,10 @@
 ! ****** Radius at which to compute the coronal hole map:
 !
   ch_map_r=1.
+!
+! ****** Radius at which to compute the other tracings:
+!
+  domain_r_min=1.0
 !
 ! ****** File name for the coronal hole map output file:
 !

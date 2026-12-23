@@ -48,9 +48,9 @@ def argParsing():
 
   parser.add_argument('-sw_model_params',
     help='Flags to pass to the solar wind model generation script eswim.py.\
-          For WSA2:  -vslow <#> -vfast <#> -c1 <#> -c2 <#> -c3_i <#> -c4 <#> -c5 <#>\
-          For WSA:   -vslow <#> -vfast <#> -c1 <#> -c2 <#> -c3_i <#> -c4 <#> -vmax <#>\
-          For PSI:   -vslow <#> -vfast <#> -psi_eps <#> -psi_width <#>\
+          For WSA2:  -wsa2_vslow <#> -wsa2_vfast <#> -wsa2_c1 <#> -wsa2_c2 <#> -wsa2_c3_i <#> -wsa2_c4 <#> -wsa2_c5 <#>\
+          For WSA1:  -wsa1_vslow <#> -wsa1_vfast <#> -wsa1_c1 <#> -wsa1_c2 <#> -wsa1_c3_i <#> -wsa1_c4 <#> -wsa1_vmax <#>\
+          For DCHB:  -dchb_vslow <#> -dchb_vfast <#> -dchb_eps <#> -dchb_width <#>\
           For all models:  -rhofast <#> -tfast <#>',
     dest='sw_model_params',
     type=str,
@@ -90,6 +90,20 @@ def argParsing():
     dest='clearPF',
     action='store_true',
     default=False,
+    required=False)
+
+  parser.add_argument('-trace_res_pfss_fac',
+    help='Increase resolution in theta and phi for tracing the PFSS by this factor, default is 2.0.',
+    dest='trace_res_pfss_fac',
+    type=float,
+    default=2.0,
+    required=False)
+
+  parser.add_argument('-trace_interp_method',
+    help='Set interpolation method:  1: Linear, 2: Cubic    (default 2)',
+    dest='trace_interp_method',
+    type=int,
+    default=2,
     required=False)
 
   return parser.parse_args()
@@ -134,7 +148,9 @@ def process_file(args, h5_file):
   command = (
     f'"{args.swig_path}" {h5_file} -rundir "{swig_out_dir}" -oidx {idx} '
     f'-np {args.np} -sw_model {args.sw_model} {r0_trace_str} '
-    f'{params_part} -rss {args.rss} -r1 {args.r1} ')
+    f'{params_part} -rss {args.rss} -r1 {args.r1} '
+    f'-trace_res_pfss_fac {args.trace_res_pfss_fac} '
+    f'-trace_interp_method {args.trace_interp_method} ')
 
   if not args.plot_results:
     command += "-noplot "
@@ -161,7 +177,7 @@ def main():
 
 if __name__ == '__main__':
   main()
-
+#
 # ### Version 1.1.0, 08/19/2025, modified by RC:
 #       - Removed -gpu option as POT3D auto-detects this now.
 # ### Version 2.0.0, 09/18/2025, modified by RC:
@@ -169,3 +185,6 @@ if __name__ == '__main__':
 # ### Version 3.0.0, 11/10/2026, modified by RC:
 #      - Changed output directory structure.
 #      - Renamed rm3d to clearPF to conform to swig flag.
+# ### Version 3.1.0, 12/23/2026, modified by RC:
+#      - Added -trace_res_pfss_fac and -trace_interp_method; passed through to swig.py.
+#

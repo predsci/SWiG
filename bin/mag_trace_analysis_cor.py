@@ -156,7 +156,7 @@ def run(args):
   sed("bfile%r","'"+rundir+'/'+args.brfile+"'",'mapfl.in')
   sed("bfile%t","'"+rundir+'/'+args.btfile+"'",'mapfl.in')
   sed("bfile%p","'"+rundir+'/'+args.bpfile+"'",'mapfl.in')
-  sed("r1 = ",str(args.r1),'mapfl.in')
+  sed("r1",str(args.r1),'mapfl.in')
 
   if not (args.mesh_t or args.mesh_p):
     _, tvec, pvec, _ = ps.rdhdf_3d(rundir+'/'+args.brfile)
@@ -176,7 +176,7 @@ def run(args):
       sed("mesh_file_t","'mesh_file_t_resX2.h5'",'mapfl.in')
 
   if args.mesh_p:
-    sed("mesh_file_p=",args.mesh_p,'mapfl.in')
+    sed("mesh_file_p",args.mesh_p,'mapfl.in')
   else:
     if args.uniform:
       sed("mesh_file_p","' '",'mapfl.in')

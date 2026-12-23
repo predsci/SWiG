@@ -171,8 +171,8 @@ def run(args):
   sed('domain_r_min',str(args.r0_trace),'mapfl.in')
   
   # Set the tracing resolution:
-  sed('ntss',str((ntss // 2 * 2) * args.trace_res_pfss_fac + (ntss % 2)),'mapfl.in')
-  sed('npss',str((npss // 2 * 2) * args.trace_res_pfss_fac + (npss % 2)),'mapfl.in')
+  sed('ntss',str(int((ntss // 2 * 2) * args.trace_res_pfss_fac + (ntss % 2))),'mapfl.in')
+  sed('npss',str(int((npss // 2 * 2) * args.trace_res_pfss_fac + (npss % 2))),'mapfl.in')
 
   # Set the tracing interp method:
   if (args.trace_interp_method == 1):
@@ -346,7 +346,7 @@ if __name__ == '__main__':
 #       - MAPFL resolution is now autoset based on the POT3D run size.
 #       - Changed sed command so it can also work on macOS.
 #
-# ### Version 2.2.0, 12.23.2026, modified by RC:
+# ### Version 2.2.1, 12.23.2026, modified by RC:
 #       - Added tracing resolution and method flags.
 #       - Added timers.
 #
