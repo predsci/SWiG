@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import re
 import h5py as h5
+import time
+from collections import defaultdict
 
 import bin.psi_io as ps
 
@@ -35,6 +37,39 @@ import bin.psi_io as ps
 # See the License for the specific language governing permissions and
 # limitations under the License.
 ########################################################################
+
+# Global storage for timings
+t = defaultdict(float)
+c = defaultdict(int)
+timer_vec = {}
+
+def begin_timer(name):
+    timer_vec[name] = time.perf_counter()
+
+def end_timer(name):
+    t[name] += time.perf_counter() - timer_vec.pop(name)
+    c[name] += 1
+
+def report_timings(total_name="wall",directory="."):
+    total = t.get(total_name, sum(t.values()))
+    named = sum(sec for name, sec in t.items() if name != total_name)
+    other = total - named
+
+    lines = [
+        f"{'Name':<30} {'Calls':>6} {'Time':>10} {'%':>7}",
+        "-" * 56,
+    ]
+    items = [(name, sec) for name, sec in t.items() if name != total_name]
+    items.append(("Other", other))
+    for name, sec in sorted(items, key=lambda x: -x[1]):
+        pct = sec / total * 100 if total else 0
+        calls = c.get(name, "")
+        lines.append(f"{name:<30} {str(calls):>6} {sec:>10.3f} {pct:>6.1f}%")
+    lines.append("-" * 56)
+    lines.append(f"{'TOTAL':<30} {'':>6} {total:>10.3f} {'100.0%':>7}")
+
+    with open(f"{directory}/timing.out", "w") as f:
+        f.write("\n".join(lines) + "\n")
 
 def argParsing():
   parser = argparse.ArgumentParser(description='Generate solar wind quantities using PFSS+CS magnetic fields combined with emperical solar wind models.')
@@ -152,6 +187,7 @@ def run(args):
     shutil.rmtree(temp_dir)
   else:
     # Process 2D file
+    rundir = args.rundir
     process_map(args, str(args.input_map), rundir)
 
 def process_map(args, input_map: str, rundir: Path):
@@ -161,23 +197,31 @@ def process_map(args, input_map: str, rundir: Path):
   swigdir = Path(sys.path[0])
 
   # Run PF model.
+  begin_timer("PFSS+CS (POT3D)")
   print('=> Running PFSS+CS model with POT3D:')
   Command=f"{swigdir / 'bin' / 'cor_pfss_cs_pot3d.py'} {input_map} -np {args.np} -rss {args.rss} -r1 {args.r1}"
   run_command(Command)
+  end_timer("PFSS+CS (POT3D)")
   
   # Extract Br at tracing height:
   br_rtrace,x,y = ps.np_interpolate_slice_from_hdf(rundir / "pfss" / "br_pfss.h5",args.r0_trace,None,None,)
   ps.wrhdf_2d('br_rtrace.h5', x, y, br_rtrace)
   if args.plot_results:
+    begin_timer("Plotting (plot2d)")
     run_command(f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp -cmin -25 -cmax 25 -ll -finegrid -unit_label Gauss br_rtrace.h5 -o br_rtrace.png -title 'Br at r={args.r0_trace}'")
+    end_timer("Plotting (plot2d)")
   
   # Analyze and compute required quantities from model.
   print('=> Running magnetic tracing analysis:')
 
+  begin_timer("Trace Analaysis (MapFL)")  
   Command=f"{swigdir / 'bin' / 'mag_trace_analysis.py'} -r0_trace {args.r0_trace} ."
   run_command(Command)
+  end_timer("Trace Analaysis (MapFL)")  
   if args.plot_results:
+    begin_timer("Plotting (plot2d)")  
     run_command(f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp -cmin -0.002 -cmax 0.002 -ll -finegrid -unit_label Gauss br_r1.h5 -o br_r1.png -cmap psi_blue_red -title 'Br at r={args.r1}'")
+    end_timer("Plotting (plot2d)")    
 
   # Calcualate solar wind(s):
   models = args.sw_model.split(',')
@@ -190,9 +234,11 @@ def process_map(args, input_map: str, rundir: Path):
     sw_model_params = filter_sw_model_params(args.sw_model_params, model_type)
 
     # Generate solar wind model.
+    begin_timer("Solar Wind (eswim.py)")    
     print(f'=> Calculating emperical solar wind for model {model_type} ...')
     Command=f"{swigdir / 'bin' / 'eswim.py'} -dchb dchb_at_r1.h5 -expfac expfac_rss_at_r1.h5 -model {model_type} {sw_model_params}"
     run_command(Command)
+    end_timer("Solar Wind (eswim.py)")     
 
     # Collect results and plot everything if selected.
     print('=> Collecting results...')
@@ -201,7 +247,7 @@ def process_map(args, input_map: str, rundir: Path):
     if args.plot_results:
       os.chdir(result_dir)
       plot_results(args, swigdir)
-    
+
   if args.clearPF:
     print("=> Clearing 3D files in pfss and cs directories...")
     try:
@@ -267,7 +313,9 @@ def plot_results(args, swigdir):
 
     for name, label, cmin, cmax, grid, cmap in plots:
       cmd = (f"{swigdir / 'pot3d' / 'bin' / 'psi_plot2d'} -tp {'-unit_label ' + label if label else ''} -cmin {cmin} -cmax {cmax} -ll -{grid} {name}{idxstr}.h5 {'-cmap ' + cmap if cmap else ''} -o {name}{idxstr}.png")
+      begin_timer("Plotting (plot2d)")  
       ierr = os.system(cmd)
+      end_timer("Plotting (plot2d)")  
       check_error_code(ierr, f"Failed to plot {name}{idxstr}.h5")
 
 
@@ -356,8 +404,11 @@ def filter_sw_model_params(sw_model_params, model_type):
 
 
 def main():
+  begin_timer("wall")
   args = argParsing()
   run(args)
+  end_timer("wall")
+  report_timings(directory=args.rundir)
 
 if __name__ == '__main__':
   main()
@@ -404,5 +455,9 @@ if __name__ == '__main__':
 #       - Changed default output directory name, removed wonky
 #         2D realization folder name stuff.
 #       - Fixed the noplot to avoid all plotting.
+#
+# ### Version 2.3.0, 12.22.2026, modified by RC:
+#       - Fixed bug with rundir.
+#       - Added timers.  Timing output to timing.out file.
 #
 ########################################################################
