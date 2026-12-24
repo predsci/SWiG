@@ -223,20 +223,24 @@ def ch_distance(args):
   one_p=np.ones(nt_tp)
   one_n=-np.ones(nt_tp)
 
+  xyz_boundary = np.column_stack((x_list, y_list, z_list))
+  out_coronal_hole_list = abs(ch_list-args.cfval) <= args.eps
+  in_coronal_hole_boundary = ~out_coronal_hole_list
+
   for j in range(np_tp):
   
     if (args.show_progress):
       print('=> Calculating '+ str(j+1) +' of '+ str(np_tp))
 
-    xdotx0 = np.outer(x_list,x[j][:])+np.outer(y_list,y[j][:])+np.outer(z_list,z[j][:])
-    out_coronal_hole_list = abs(ch_list-args.cfval) <= args.eps
-    xdotx0_max_out=-1.0e300*one_p
-    xdotx0_max_in=-1.0e300*one_p
-    for k in range(n_ch_boundary_points):
-      if (out_coronal_hole_list[k]):
-        xdotx0_max_out = np.maximum(xdotx0[k,:],xdotx0_max_out)
-      else:
-        xdotx0_max_in = np.maximum(xdotx0[k,:],xdotx0_max_in)
+    xdotx0 = xyz_boundary @ np.vstack((x[j][:], y[j][:], z[j][:]))
+    if np.any(out_coronal_hole_list):
+      xdotx0_max_out = np.max(xdotx0[out_coronal_hole_list], axis=0)
+    else:
+      xdotx0_max_out = -1.0e300*one_p
+    if np.any(in_coronal_hole_boundary):
+      xdotx0_max_in = np.max(xdotx0[in_coronal_hole_boundary], axis=0)
+    else:
+      xdotx0_max_in = -1.0e300*one_p
 
     xdotx0_max_out=np.maximum(xdotx0_max_out,one_n)
     xdotx0_max_out=np.minimum(xdotx0_max_out,one_p)
@@ -305,4 +309,7 @@ def main():
 if __name__ == '__main__':
   main()
 
+# Version 1.1.0:  Grok Build AI update for optimization, 1e-14 
+#                 differnces due to order of operation change.
+#                 Validated by hand with real SWiG run.
 
